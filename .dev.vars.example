@@ -1,0 +1,7 @@
+# BookStack API Configuration
+
+# Replace with your BookStack instance URL
+BOOKSTACK_URL=https://your-bookstack-instance.com
+
+# Replace with your API token (ID:Secret format)
+BOOKSTACK_TOKEN=your-token-id:your-token-secret

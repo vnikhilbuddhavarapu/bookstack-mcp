@@ -1,73 +1,132 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { McpAgent } from "agents/mcp";
-import { z } from "zod";
+import { BookStackClient } from "./bookstack-client";
+import { generateRequestId, MCPLogger } from "./shared/utils";
 
-// Define our MCP agent with tools
-export class MyMCP extends McpAgent {
-	server = new McpServer({
-		name: "Authless Calculator",
-		version: "1.0.0",
-	});
+import {
+  registerListBooksTool,
+  registerGetBookTool,
+  registerCreateBookTool,
+  registerListChaptersTool,
+  registerGetChapterTool,
+  registerCreateChapterTool,
+  registerListPagesTool,
+  registerGetPageTool,
+  registerCreatePageTool,
+  registerUpdatePageTool,
+  registerDeletePageTool,
+  registerSearchTool,
+  registerListShelvesTool,
+  registerGetShelfTool,
+} from "./tools";
 
-	async init() {
-		// Simple addition tool
-		this.server.registerTool(
-			"add",
-			{ inputSchema: { a: z.number(), b: z.number() } },
-			async ({ a, b }) => ({
-				content: [{ type: "text", text: String(a + b) }],
-			}),
-		);
+import {
+  registerSearchGuidePrompt,
+  registerNewPageTemplatePrompt,
+  registerDocumentationReviewPrompt,
+} from "./prompts";
 
-		// Calculator tool with multiple operations
-		this.server.registerTool(
-			"calculate",
-			{
-				inputSchema: {
-					operation: z.enum(["add", "subtract", "multiply", "divide"]),
-					a: z.number(),
-					b: z.number(),
-				},
-			},
-			async ({ operation, a, b }) => {
-				let result: number;
-				switch (operation) {
-					case "add":
-						result = a + b;
-						break;
-					case "subtract":
-						result = a - b;
-						break;
-					case "multiply":
-						result = a * b;
-						break;
-					case "divide":
-						if (b === 0)
-							return {
-								content: [
-									{
-										type: "text",
-										text: "Error: Cannot divide by zero",
-									},
-								],
-							};
-						result = a / b;
-						break;
-				}
-				return { content: [{ type: "text", text: String(result) }] };
-			},
-		);
-	}
+import {
+  registerBooksResource,
+  registerShelvesResource,
+  registerRecentPagesResource,
+} from "./resources";
+
+export class BookStackMCP extends McpAgent<
+  Env,
+  Record<string, never>,
+  Record<string, never>
+> {
+  server = new McpServer({
+    name: "BookStack MCP",
+    version: "1.0.0",
+  });
+
+  async init() {
+    const requestId = generateRequestId();
+    const logger = new MCPLogger(requestId);
+
+    const bookstackUrl = this.env.BOOKSTACK_URL;
+    const bookstackToken = this.env.BOOKSTACK_TOKEN;
+
+    if (!bookstackUrl || !bookstackToken) {
+      logger.error("Missing required environment variables", {
+        hasUrl: !!bookstackUrl,
+        hasToken: !!bookstackToken,
+      });
+      throw new Error(
+        "Missing required environment variables: BOOKSTACK_URL and BOOKSTACK_TOKEN must be set",
+      );
+    }
+
+    logger.info("Initializing BookStack MCP", {
+      bookstackUrl,
+      hasToken: true,
+    });
+
+    const client = new BookStackClient(bookstackUrl, bookstackToken, requestId);
+
+    logger.debug("Registering tools...");
+    registerListBooksTool(this.server, client);
+    registerGetBookTool(this.server, client);
+    registerCreateBookTool(this.server, client);
+    registerListChaptersTool(this.server, client);
+    registerGetChapterTool(this.server, client);
+    registerCreateChapterTool(this.server, client);
+    registerListPagesTool(this.server, client);
+    registerGetPageTool(this.server, client);
+    registerCreatePageTool(this.server, client);
+    registerUpdatePageTool(this.server, client);
+    registerDeletePageTool(this.server, client);
+    registerSearchTool(this.server, client);
+    registerListShelvesTool(this.server, client);
+    registerGetShelfTool(this.server, client);
+
+    logger.debug("Registering prompts...");
+    registerSearchGuidePrompt(this.server);
+    registerNewPageTemplatePrompt(this.server);
+    registerDocumentationReviewPrompt(this.server);
+
+    logger.debug("Registering resources...");
+    registerBooksResource(this.server, client);
+    registerShelvesResource(this.server, client);
+    registerRecentPagesResource(this.server, client);
+
+    logger.info("BookStack MCP initialization complete", {
+      toolsRegistered: 14,
+      promptsRegistered: 3,
+      resourcesRegistered: 3,
+    });
+  }
 }
 
 export default {
-	fetch(request: Request, env: Env, ctx: ExecutionContext) {
-		const url = new URL(request.url);
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(request.url);
+    const requestId = generateRequestId();
 
-		if (url.pathname === "/mcp") {
-			return MyMCP.serve("/mcp").fetch(request, env, ctx);
-		}
+    const logger = {
+      info: (msg: string, ctx: Record<string, unknown>) =>
+        console.log(
+          JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "INFO",
+            requestId,
+            message: msg,
+            ...ctx,
+          }),
+        ),
+    };
 
-		return new Response("Not found", { status: 404 });
-	},
+    logger.info("Request received", {
+      pathname: url.pathname,
+      method: request.method,
+    });
+
+    if (url.pathname === "/mcp") {
+      return BookStackMCP.serve("/mcp").fetch(request, env, ctx);
+    }
+
+    return new Response("Not found", { status: 404 });
+  },
 };
